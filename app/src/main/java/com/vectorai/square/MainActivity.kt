@@ -30,6 +30,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +75,8 @@ private data class ChatMessage(val text: String, val fromUser: Boolean)
 private fun VectorAIApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val userName by context.dataStore.data.map { it[USER_NAME] ?: "" }
         .collectAsState(initial = "")
     val accentHex by context.dataStore.data.map { it[ACCENT] ?: AccentOptions[0] }
@@ -186,7 +190,11 @@ private fun VectorAIApp() {
                                 )
                             },
                             navigationIcon = {
-                                IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                IconButton(onClick = {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                    scope.launch { drawerState.open() }
+                                }) {
                                     Icon(Icons.Default.Menu, contentDescription = "Открыть меню")
                                 }
                             },
@@ -290,10 +298,10 @@ private fun ChatScreen(
     accent: Color
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        // Decorative motion is restricted to the upper quarter of the chat area.
+        // Decorative motion is restricted to the lower quarter of the chat area.
         AnimatedStickBackground(
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(maxHeight * 0.25f)
         )
@@ -371,49 +379,39 @@ private fun ChatScreen(
 @Composable
 private fun AnimatedStickBackground(modifier: Modifier = Modifier) {
     val motion = rememberInfiniteTransition(label = "stick_motion")
-    val angleA by motion.animateFloat(
-        initialValue = -32f,
-        targetValue = 328f,
-        animationSpec = infiniteRepeatable(tween(7200), repeatMode = RepeatMode.Restart),
-        label = "stick_a"
-    )
-    val angleB by motion.animateFloat(
-        initialValue = 48f,
-        targetValue = 408f,
-        animationSpec = infiniteRepeatable(tween(9100), repeatMode = RepeatMode.Restart),
-        label = "stick_b"
-    )
-    val angleC by motion.animateFloat(
-        initialValue = 110f,
-        targetValue = 470f,
-        animationSpec = infiniteRepeatable(tween(6400), repeatMode = RepeatMode.Restart),
-        label = "stick_c"
-    )
-    val angleD by motion.animateFloat(
-        initialValue = 5f,
-        targetValue = 365f,
-        animationSpec = infiniteRepeatable(tween(10400), repeatMode = RepeatMode.Restart),
-        label = "stick_d"
+    val phase by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(12000),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "stick_phase"
     )
 
     Canvas(modifier = modifier) {
-        val stickWidth = 7.dp.toPx()
-        val stickHeight = 43.dp.toPx()
-        val positions = listOf(
-            Offset(size.width * 0.18f, size.height * 0.28f),
-            Offset(size.width * 0.39f, size.height * 0.66f),
-            Offset(size.width * 0.68f, size.height * 0.24f),
-            Offset(size.width * 0.86f, size.height * 0.68f)
-        )
-        val angles = listOf(angleA, angleB, angleC, angleD)
+        // A dense field of thin, square-ended white bars.
+        // Each bar has its own rotation rate and starting angle.
+        val count = 36
+        for (index in 0 until count) {
+            val xFraction = ((index * 37) % 101) / 100f
+            val yFraction = ((index * 19) % 91) / 100f
+            val center = Offset(
+                x = size.width * xFraction,
+                y = size.height * (0.08f + yFraction * 0.84f)
+            )
+            val barWidth = (2.2f + (index % 3) * 0.7f).dp.toPx()
+            val barLength = (18f + (index % 6) * 6f).dp.toPx()
+            val angle = phase * (0.55f + (index % 7) * 0.12f) + index * 43f
 
-        positions.forEachIndexed { index, center ->
-            rotate(degrees = angles[index], pivot = center) {
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.27f),
-                    topLeft = Offset(center.x - stickWidth / 2f, center.y - stickHeight / 2f),
-                    size = Size(stickWidth, stickHeight),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(stickWidth / 2f)
+            rotate(degrees = angle, pivot = center) {
+                drawRect(
+                    color = Color.White.copy(alpha = 0.16f + (index % 4) * 0.045f),
+                    topLeft = Offset(
+                        center.x - barWidth / 2f,
+                        center.y - barLength / 2f
+                    ),
+                    size = Size(barWidth, barLength)
                 )
             }
         }
