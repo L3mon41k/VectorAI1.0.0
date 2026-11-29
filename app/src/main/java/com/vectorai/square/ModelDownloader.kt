@@ -26,9 +26,13 @@ object ModelDownloader {
         file.isFile && file.length() > 0L
     }
 
+    suspend fun partialBytes(context: Context): Long = withContext(Dispatchers.IO) {
+        File(File(context.filesDir, "models"), "$MODEL_NAME.part").length()
+    }
+
     suspend fun download(
         context: Context,
-        onProgress: suspend (downloaded: Long, total: Long) -> Unit
+        onProgress: suspend (downloaded: Long, total: Long, speedBytesPerSecond: Long) -> Unit
     ) = withContext(Dispatchers.IO) {
         val directory = File(context.filesDir, "models")
         if (!directory.exists() && !directory.mkdirs()) {
@@ -86,7 +90,8 @@ object ModelDownloader {
                     output.seek(offset)
                     val buffer = ByteArray(256 * 1024)
                     var downloaded = offset
-                    var lastReport = 0L
+                    var lastReport = offset
+                    var lastReportAt = System.nanoTime()
                     while (true) {
                         coroutineContext.ensureActive()
                         val count = input.read(buffer)
@@ -94,12 +99,16 @@ object ModelDownloader {
                         output.write(buffer, 0, count)
                         downloaded += count
                         if (downloaded - lastReport >= 1024 * 1024 || (total > 0 && downloaded == total)) {
-                            onProgress(downloaded, total)
+                            val now = System.nanoTime()
+                            val elapsedSeconds = (now - lastReportAt).toDouble() / 1_000_000_000.0
+                            val speed = if (elapsedSeconds > 0.0) ((downloaded - lastReport) / elapsedSeconds).toLong() else 0L
+                            onProgress(downloaded, total, speed)
                             lastReport = downloaded
+                            lastReportAt = now
                         }
                     }
                     output.fd.sync()
-                    onProgress(downloaded, total)
+                    onProgress(downloaded, total, 0L)
                 }
             }
         } finally {
