@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,6 +45,7 @@ import kotlinx.coroutines.launch
 
 private val android.content.Context.dataStore by preferencesDataStore(name = "vectorai_settings")
 private val USER_NAME = stringPreferencesKey("user_name")
+private val GLOBE_TIP_SHOWN = androidx.datastore.preferences.core.booleanPreferencesKey("globe_tip_shown")
 private val Red = Color(0xFFFF343B)
 private val ACCENT = stringPreferencesKey("accent_color")
 
@@ -83,9 +85,18 @@ private fun VectorAIApp() {
         .collectAsState(initial = "")
     val accentHex by context.dataStore.data.map { it[ACCENT] ?: AccentOptions[0] }
         .collectAsState(initial = AccentOptions[0])
+    val globeTipShown by context.dataStore.data.map { it[GLOBE_TIP_SHOWN] ?: false }
+        .collectAsState(initial = false)
+    var deepThinking by remember { mutableStateOf(false) }
     val accent = parseAccent(accentHex)
 
     var nameInput by remember(userName) { mutableStateOf(userName) }
+    LaunchedEffect(userName, globeTipShown) {
+        if (userName.isNotBlank() && !globeTipShown) {
+            kotlinx.coroutines.delay(5000)
+            context.dataStore.edit { it[GLOBE_TIP_SHOWN] = true }
+        }
+    }
     var selectedPage by remember { mutableStateOf("chat") }
     var draft by remember { mutableStateOf("") }
     var chatNumber by remember { mutableIntStateOf(1) }
@@ -223,7 +234,15 @@ private fun VectorAIApp() {
                                     draft = ""
                                 }
                             },
-                            accent = accent
+                            accent = accent,
+                            deepThinking = deepThinking,
+                            onDeepThinkingChange = { enabled ->
+                                deepThinking = enabled
+                                if (enabled || !globeTipShown) {
+                                    scope.launch { context.dataStore.edit { it[GLOBE_TIP_SHOWN] = true } }
+                                }
+                            },
+                            showGlobeTip = !globeTipShown
                         )
                     }
                 }
@@ -281,7 +300,10 @@ private fun ChatScreen(
     draft: String,
     onDraftChange: (String) -> Unit,
     onSend: () -> Unit,
-    accent: Color
+    accent: Color,
+    deepThinking: Boolean,
+    onDeepThinkingChange: (Boolean) -> Unit,
+    showGlobeTip: Boolean
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -320,6 +342,41 @@ private fun ChatScreen(
                             }
                         }
                     }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                if (showGlobeTip) {
+                    Surface(
+                        color = Color(0xFF202020),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.padding(end = 9.dp)
+                    ) {
+                        Text(
+                            "Расширенный анализ и более подробные ответы",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { onDeepThinkingChange(!deepThinking) },
+                    modifier = Modifier.size(36.dp).background(
+                        if (deepThinking) Red.copy(alpha = 0.22f) else Color(0xFF202020),
+                        CircleShape
+                    )
+                ) {
+                    Icon(
+                        Icons.Default.Public,
+                        contentDescription = if (deepThinking) "Расширенный анализ включён" else "Включить расширенный анализ",
+                        tint = if (deepThinking) Red else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
