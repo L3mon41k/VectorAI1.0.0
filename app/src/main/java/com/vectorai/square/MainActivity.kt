@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -25,10 +26,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -43,6 +44,7 @@ import kotlinx.coroutines.launch
 
 private val android.content.Context.dataStore by preferencesDataStore(name = "vectorai_settings")
 private val USER_NAME = stringPreferencesKey("user_name")
+private val Red = Color(0xFFFF343B)
 private val ACCENT = stringPreferencesKey("accent_color")
 
 private val AccentOptions = listOf(
@@ -101,7 +103,9 @@ private fun VectorAIApp() {
             onSurface = Color.White
         )
     ) {
-        if (userName.isBlank()) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF050505))) {
+            AnimatedGeometryBackground()
+            if (userName.isBlank()) {
             OnboardingScreen(
                 value = nameInput,
                 onValueChange = { nameInput = it },
@@ -158,32 +162,18 @@ private fun VectorAIApp() {
                             )
                         )
                         Spacer(Modifier.weight(1f))
-                        Button(
-                            onClick = {
-                                selectedPage = "gallery"
-                                scope.launch { drawerState.close() }
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(14.dp).height(52.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF242424),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text("Галерея", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        }
+
                     }
                 }
             ) {
                 Scaffold(
-                    containerColor = Color(0xFF050505),
+                    containerColor = Color.Transparent,
                     topBar = {
                         TopAppBar(
                             title = {
                                 Text(
                                     when (selectedPage) {
                                         "settings" -> "Настройки"
-                                        "gallery" -> "Галерея"
                                         else -> "VectorAI"
                                     },
                                     fontWeight = FontWeight.SemiBold
@@ -199,7 +189,7 @@ private fun VectorAIApp() {
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color(0xFF050505),
+                                containerColor = Color.Transparent,
                                 titleContentColor = Color.White,
                                 navigationIconContentColor = Color.White
                             )
@@ -213,11 +203,6 @@ private fun VectorAIApp() {
                             onAccentSelected = { color ->
                                 scope.launch { context.dataStore.edit { it[ACCENT] = color } }
                             }
-                        )
-                        "gallery" -> EmptyPage(
-                            modifier = Modifier.padding(padding),
-                            title = "Галерея пока пуста",
-                            subtitle = "Здесь будут отображаться сохранённые материалы."
                         )
                         else -> ChatScreen(
                             modifier = Modifier.padding(padding),
@@ -244,6 +229,7 @@ private fun VectorAIApp() {
                 }
             }
         }
+        }
     }
 }
 
@@ -255,7 +241,7 @@ private fun OnboardingScreen(
     onContinue: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF050505)).padding(26.dp),
+        modifier = Modifier.fillMaxSize().padding(26.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text("VectorAI", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
@@ -298,14 +284,6 @@ private fun ChatScreen(
     accent: Color
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        // Decorative motion is restricted to the lower quarter of the chat area.
-        AnimatedStickBackground(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(maxHeight * 0.25f)
-        )
-
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             if (messages.isEmpty()) {
                 Column(
@@ -377,43 +355,52 @@ private fun ChatScreen(
 }
 
 @Composable
-private fun AnimatedStickBackground(modifier: Modifier = Modifier) {
-    val motion = rememberInfiniteTransition(label = "stick_motion")
-    val phase by motion.animateFloat(
+private fun AnimatedGeometryBackground() {
+    val transition = rememberInfiniteTransition(label = "geometry")
+    val phase by transition.animateFloat(
         initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(12000),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "stick_phase"
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(animation = tween(18000, easing = LinearEasing), repeatMode = RepeatMode.Restart),
+        label = "phase"
     )
 
-    Canvas(modifier = modifier) {
-        // A dense field of thin, square-ended white bars.
-        // Each bar has its own rotation rate and starting angle.
-        val count = 36
-        for (index in 0 until count) {
-            val xFraction = ((index * 37) % 101) / 100f
-            val yFraction = ((index * 19) % 91) / 100f
-            val center = Offset(
-                x = size.width * xFraction,
-                y = size.height * (0.08f + yFraction * 0.84f)
-            )
-            val barWidth = (2.2f + (index % 3) * 0.7f).dp.toPx()
-            val barLength = (18f + (index % 6) * 6f).dp.toPx()
-            val angle = phase * (0.55f + (index % 7) * 0.12f) + index * 43f
-
-            rotate(degrees = angle, pivot = center) {
-                drawRect(
-                    color = Color.White.copy(alpha = 0.16f + (index % 4) * 0.045f),
-                    topLeft = Offset(
-                        center.x - barWidth / 2f,
-                        center.y - barLength / 2f
-                    ),
-                    size = Size(barWidth, barLength)
-                )
+    Canvas(modifier = Modifier.fillMaxSize().alpha(0.92f)) {
+        val w = size.width
+        val h = size.height
+        for (i in 0 until 54) {
+            val baseX = ((i * 79) % 101) / 100f * w
+            val baseY = ((i * 137) % 103) / 103f * h
+            val drift = kotlin.math.sin(phase + i * 0.53f)
+            val x = baseX + drift * 23f
+            val y = baseY + kotlin.math.cos(phase * 0.7f + i) * 17f
+            val length = 22f + ((i * 17) % 48)
+            val angle = kotlin.math.sin(phase * 0.6f + i * 0.41f) * 0.8f
+            val endX = x + kotlin.math.sin(angle) * length
+            val endY = y + kotlin.math.cos(angle) * length
+            val color = if (i % 3 == 0 || i % 3 == 1) Red.copy(alpha = 0.17f) else Color.White.copy(alpha = 0.13f)
+            drawLine(color = color, start = androidx.compose.ui.geometry.Offset(x, y), end = androidx.compose.ui.geometry.Offset(endX, endY), strokeWidth = if (i % 5 == 0) 2.1f else 1.25f)
+            if (i % 4 == 0) {
+                drawCircle(color = color.copy(alpha = 0.8f), radius = 2.2f + (i % 3), center = androidx.compose.ui.geometry.Offset(endX, endY))
             }
+            if (i % 9 == 0) {
+                val radius = 12f + (i % 4) * 4f
+                drawCircle(color = Red.copy(alpha = 0.075f), radius = radius, center = androidx.compose.ui.geometry.Offset(x + 15f, y - 10f), style = Stroke(width = 1.2f))
+            }
+        }
+
+        // A few slowly morphing angular outlines give the background a geometric rhythm.
+        for (i in 0 until 5) {
+            val cx = w * (0.15f + i * 0.18f) + kotlin.math.sin(phase + i) * 12f
+            val cy = h * (0.22f + (i % 3) * 0.25f) + kotlin.math.cos(phase + i * 0.7f) * 15f
+            val r = 18f + i * 5f
+            val path = Path().apply {
+                moveTo(cx, cy - r)
+                lineTo(cx + r, cy)
+                lineTo(cx, cy + r)
+                lineTo(cx - r, cy)
+                close()
+            }
+            drawPath(path, color = if (i % 2 == 0) Red.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.07f), style = Stroke(width = 1.1f))
         }
     }
 }
@@ -446,18 +433,5 @@ private fun SettingsScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun EmptyPage(modifier: Modifier, title: String, subtitle: String) {
-    Column(
-        modifier = modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        Text(subtitle, color = Color(0xFF999999), fontSize = 14.sp)
     }
 }
