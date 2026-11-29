@@ -94,9 +94,13 @@ private fun VectorAIApp() {
     var modelDownloading by remember { mutableStateOf(false) }
     var modelDownloaded by remember { mutableLongStateOf(0L) }
     var modelTotal by remember { mutableLongStateOf(0L) }
+    var modelSpeed by remember { mutableLongStateOf(0L) }
     var modelDownloadError by remember { mutableStateOf("") }
     var modelDownloadJob by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(Unit) { modelReady = ModelDownloader.isModelReady(context) }
+    LaunchedEffect(Unit) {
+        modelReady = ModelDownloader.isModelReady(context)
+        if (!modelReady) modelDownloaded = ModelDownloader.partialBytes(context)
+    }
     val accent = parseAccent(accentHex)
 
     var nameInput by remember(userName) { mutableStateOf(userName) }
@@ -256,6 +260,7 @@ private fun VectorAIApp() {
                             modelDownloading = modelDownloading,
                             modelDownloaded = modelDownloaded,
                             modelTotal = modelTotal,
+                            modelSpeed = modelSpeed,
                             modelDownloadError = modelDownloadError,
                             onModelDownloadClick = {
                                 if (modelDownloading) {
@@ -266,9 +271,10 @@ private fun VectorAIApp() {
                                     modelDownloading = true
                                     modelDownloadJob = scope.launch {
                                         try {
-                                            ModelDownloader.download(context) { downloaded, total ->
+                                            ModelDownloader.download(context) { downloaded, total, speed ->
                                                 modelDownloaded = downloaded
                                                 modelTotal = total
+                                                modelSpeed = speed
                                             }
                                             modelReady = true
                                         } catch (_: CancellationException) {
@@ -288,6 +294,12 @@ private fun VectorAIApp() {
         }
         }
     }
+}
+
+private fun formatRemainingTime(seconds: Long): String = when {
+    seconds >= 3600 -> "${seconds / 3600} ч ${(seconds % 3600) / 60} мин"
+    seconds >= 60 -> "${seconds / 60} мин"
+    else -> "${seconds.coerceAtLeast(1)} сек"
 }
 
 private fun formatModelBytes(bytes: Long): String {
@@ -352,6 +364,7 @@ private fun ChatScreen(
     modelDownloading: Boolean,
     modelDownloaded: Long,
     modelTotal: Long,
+    modelSpeed: Long,
     modelDownloadError: String,
     onModelDownloadClick: () -> Unit
 ) {
@@ -388,11 +401,14 @@ private fun ChatScreen(
                                         color = accent,
                                         trackColor = Color(0xFF383838)
                                     )
+                                    val speedText = if (modelSpeed > 0L) " · ${formatModelBytes(modelSpeed)}/с" else ""
+                                    val etaText = if (modelTotal > modelDownloaded && modelSpeed > 0L) {
+                                        " · осталось ${formatRemainingTime((modelTotal - modelDownloaded) / modelSpeed)}"
+                                    } else ""
                                     Text(
-                                        if (modelTotal > 0L) "${formatModelBytes(modelDownloaded)} из ${formatModelBytes(modelTotal)} · ${(progress * 100).toInt()}%"
-                                        else "${formatModelBytes(modelDownloaded)} загружено",
+                                        (if (modelTotal > 0L) "${formatModelBytes(modelDownloaded)} из ${formatModelBytes(modelTotal)} · ${(progress * 100).toInt()}%" else "${formatModelBytes(modelDownloaded)} загружено") + speedText + etaText,
                                         color = Color(0xFFAAAAAA),
-                                        fontSize = 12.sp
+                                        fontSize = 11.sp
                                     )
                                 }
                                 if (modelDownloadError.isNotBlank()) {
