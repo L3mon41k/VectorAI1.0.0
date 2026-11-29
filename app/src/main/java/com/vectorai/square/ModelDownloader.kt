@@ -50,7 +50,7 @@ object ModelDownloader {
 
         try {
             var response = connection.responseCode
-            if (response == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE) {
+            if (response == 416) {
                 partial.delete()
                 offset = 0L
                 connection.disconnect()
