@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -88,6 +90,13 @@ private fun VectorAIApp() {
     val globeTipShown by context.dataStore.data.map { it[GLOBE_TIP_SHOWN] ?: false }
         .collectAsState(initial = false)
     var deepThinking by remember { mutableStateOf(false) }
+    var modelReady by remember { mutableStateOf(false) }
+    var modelDownloading by remember { mutableStateOf(false) }
+    var modelDownloaded by remember { mutableLongStateOf(0L) }
+    var modelTotal by remember { mutableLongStateOf(0L) }
+    var modelDownloadError by remember { mutableStateOf("") }
+    var modelDownloadJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(Unit) { modelReady = ModelDownloader.isModelReady(context) }
     val accent = parseAccent(accentHex)
 
     var nameInput by remember(userName) { mutableStateOf(userName) }
@@ -242,7 +251,36 @@ private fun VectorAIApp() {
                                     scope.launch { context.dataStore.edit { it[GLOBE_TIP_SHOWN] = true } }
                                 }
                             },
-                            showGlobeTip = !globeTipShown
+                            showGlobeTip = !globeTipShown,
+                            modelReady = modelReady,
+                            modelDownloading = modelDownloading,
+                            modelDownloaded = modelDownloaded,
+                            modelTotal = modelTotal,
+                            modelDownloadError = modelDownloadError,
+                            onModelDownloadClick = {
+                                if (modelDownloading) {
+                                    modelDownloadJob?.cancel()
+                                    modelDownloading = false
+                                } else {
+                                    modelDownloadError = ""
+                                    modelDownloading = true
+                                    modelDownloadJob = scope.launch {
+                                        try {
+                                            ModelDownloader.download(context) { downloaded, total ->
+                                                modelDownloaded = downloaded
+                                                modelTotal = total
+                                            }
+                                            modelReady = true
+                                        } catch (_: CancellationException) {
+                                            // Keep the partial file so the next attempt can resume.
+                                        } catch (error: Exception) {
+                                            modelDownloadError = error.message ?: "Не удалось загрузить модель"
+                                        } finally {
+                                            modelDownloading = false
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
                 }
@@ -250,6 +288,12 @@ private fun VectorAIApp() {
         }
         }
     }
+}
+
+private fun formatModelBytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.2f ГБ", mb / 1024.0)
+    else String.format(java.util.Locale.US, "%.0f МБ", mb)
 }
 
 @Composable
@@ -303,7 +347,13 @@ private fun ChatScreen(
     accent: Color,
     deepThinking: Boolean,
     onDeepThinkingChange: (Boolean) -> Unit,
-    showGlobeTip: Boolean
+    showGlobeTip: Boolean,
+    modelReady: Boolean,
+    modelDownloading: Boolean,
+    modelDownloaded: Long,
+    modelTotal: Long,
+    modelDownloadError: String,
+    onModelDownloadClick: () -> Unit
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -316,6 +366,48 @@ private fun ChatScreen(
                     Text("Привет, $userName!", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
                     Text("Чем могу помочь?", color = Color(0xFFAAAAAA), fontSize = 16.sp)
+                    if (!modelReady) {
+                        Spacer(Modifier.height(28.dp))
+                        Surface(
+                            color = Color(0xE6151515),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Локальная модель", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Qwen3-1.7B · около 1,28 ГБ. После загрузки модель будет храниться на телефоне и сможет работать без интернета.",
+                                    color = Color(0xFFBDBDBD),
+                                    fontSize = 13.sp
+                                )
+                                if (modelDownloading || modelDownloaded > 0L) {
+                                    val progress = if (modelTotal > 0L) (modelDownloaded.toFloat() / modelTotal.toFloat()).coerceIn(0f, 1f) else 0f
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = accent,
+                                        trackColor = Color(0xFF383838)
+                                    )
+                                    Text(
+                                        if (modelTotal > 0L) "${formatModelBytes(modelDownloaded)} из ${formatModelBytes(modelTotal)} · ${(progress * 100).toInt()}%"
+                                        else "${formatModelBytes(modelDownloaded)} загружено",
+                                        color = Color(0xFFAAAAAA),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                if (modelDownloadError.isNotBlank()) {
+                                    Text(modelDownloadError, color = Color(0xFFFF7777), fontSize = 12.sp)
+                                }
+                                Button(
+                                    onClick = onModelDownloadClick,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent)
+                                ) {
+                                    Text(if (modelDownloading) "Пауза" else if (modelDownloaded > 0L) "Продолжить загрузку" else "Загрузить модель")
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
