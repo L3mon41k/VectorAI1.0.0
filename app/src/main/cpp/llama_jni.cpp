@@ -62,6 +62,9 @@ int decode_at_positions(
         llama_batch_free(batch);
         return -1;
     }
+    // llama_batch_init() allocates storage but leaves n_tokens at zero.
+    // Set the active token count before passing the batch to llama_decode().
+    batch.n_tokens = count;
     for (int32_t i = 0; i < count; ++i) {
         batch.token[i] = tokens[i];
         batch.pos[i] = first_position + i;
