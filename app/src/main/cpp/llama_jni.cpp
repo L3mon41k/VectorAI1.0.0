@@ -31,6 +31,23 @@ void llama_android_log(ggml_log_level level, const char * text, void *) {
     }
 }
 
+void notify_progress(JNIEnv * env, jobject callback, const char * stage) {
+    if (callback == nullptr) return;
+    jclass callback_class = env->GetObjectClass(callback);
+    if (callback_class == nullptr) return;
+    jmethodID method = env->GetMethodID(callback_class, "onProgress", "(Ljava/lang/String;)V");
+    if (method == nullptr) {
+        env->DeleteLocalRef(callback_class);
+        return;
+    }
+    jstring value = env->NewStringUTF(stage);
+    if (value != nullptr) {
+        env->CallVoidMethod(callback, method, value);
+        env->DeleteLocalRef(value);
+    }
+    env->DeleteLocalRef(callback_class);
+}
+
 void throw_java(JNIEnv * env, const char * message) {
     jclass exception_class = env->FindClass("java/lang/IllegalStateException");
     if (exception_class != nullptr) {
@@ -147,7 +164,8 @@ Java_com_vectorai_square_LlamaEngine_nativeLoadModel(JNIEnv * env, jobject, jstr
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_vectorai_square_LlamaEngine_nativeGenerate(
-        JNIEnv * env, jobject, jstring prompt_value, jint max_tokens, jfloat temperature) {
+        JNIEnv * env, jobject, jstring prompt_value, jint max_tokens, jfloat temperature,
+        jobject progress_callback) {
     const char * prompt_chars = env->GetStringUTFChars(prompt_value, nullptr);
     if (prompt_chars == nullptr) {
         throw_java(env, "Не удалось прочитать запрос");
@@ -192,6 +210,7 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
                                 prompt_tokens.end() - static_cast<long>(max_context_prompt));
         }
 
+        notify_progress(env, progress_callback, "Обработка запроса…");
         g_last_llama_error.clear();
         LOGE("Starting prompt decode: tokens=%zu, vocab=%d, context=2048, batch=2048, ubatch=512",
              prompt_tokens.size(), llama_vocab_n_tokens(g_vocab));
@@ -216,6 +235,7 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
             return nullptr;
         }
 
+        notify_progress(env, progress_callback, "Генерация ответа…");
         sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
         llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
         llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.90f, 1));
