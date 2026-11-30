@@ -91,6 +91,8 @@ private fun VectorAIApp() {
         .collectAsState(initial = false)
     var deepThinking by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
+    var modelLoaded by remember { mutableStateOf(false) }
+    var isGenerating by remember { mutableStateOf(false) }
     var modelDownloading by remember { mutableStateOf(false) }
     var modelDownloaded by remember { mutableLongStateOf(0L) }
     var modelTotal by remember { mutableLongStateOf(0L) }
@@ -235,16 +237,32 @@ private fun VectorAIApp() {
                             draft = draft,
                             onDraftChange = { draft = it },
                             onSend = {
-                                val text = draft.trim()
-                                if (text.isNotEmpty()) {
-                                    messages.add(ChatMessage(text, true))
-                                    messages.add(
-                                        ChatMessage(
-                                            "Локальный ИИ-движок ещё не подключён. Сейчас подготовлена базовая версия приложения.",
-                                            false
-                                        )
-                                    )
+                                val userText = draft.trim()
+                                if (userText.isNotEmpty() && modelReady && !isGenerating) {
+                                    messages.add(ChatMessage(userText, true))
                                     draft = ""
+                                    val prompt = buildChatPrompt(messages.toList(), userName, deepThinking)
+                                    isGenerating = true
+                                    scope.launch {
+                                        try {
+                                            if (!modelLoaded) {
+                                                LlamaEngine.load(context)
+                                                modelLoaded = true
+                                            }
+                                            val answer = LlamaEngine.generate(prompt, deepThinking)
+                                            messages.add(ChatMessage(answer, false))
+                                        } catch (error: Exception) {
+                                            messages.add(
+                                                ChatMessage(
+                                                    error.message?.takeIf { it.isNotBlank() }
+                                                        ?: "Не удалось получить ответ от локальной модели.",
+                                                    false
+                                                )
+                                            )
+                                        } finally {
+                                            isGenerating = false
+                                        }
+                                    }
                                 }
                             },
                             accent = accent,
@@ -257,6 +275,7 @@ private fun VectorAIApp() {
                             },
                             showGlobeTip = !globeTipShown,
                             modelReady = modelReady,
+                            isGenerating = isGenerating,
                             modelDownloading = modelDownloading,
                             modelDownloaded = modelDownloaded,
                             modelTotal = modelTotal,
@@ -294,6 +313,28 @@ private fun VectorAIApp() {
         }
         }
     }
+}
+
+private fun buildChatPrompt(messages: List<ChatMessage>, userName: String, deepThinking: Boolean): String {
+    val detailInstruction = if (deepThinking) {
+        "Давай более подробные и структурированные ответы: объясняй важные шаги, добавляй примеры и уточняй ограничения. Не выводи скрытые внутренние рассуждения."
+    } else {
+        "Отвечай кратко, понятно и по существу. Если вопрос сложный, объясни главное простыми словами."
+    }
+    val system = "Ты VectorAI — локальный ИИ-помощник. Отвечай на языке пользователя, по умолчанию на русском. " +
+        "Будь честным: не выдумывай факты и прямо говори, если чего-то не знаешь. " +
+        "Обращайся к пользователю по имени $userName. $detailInstruction"
+    val history = messages.takeLast(12).joinToString("\n") { message ->
+        val safeText = message.text
+            .replace("<|im_start|>", "‹|im_start|›")
+            .replace("<|im_end|>", "‹|im_end|›")
+        if (message.fromUser) {
+            "<|im_start|>user\n$safeText /no_think<|im_end|>"
+        } else {
+            "<|im_start|>assistant\n$safeText<|im_end|>"
+        }
+    }
+    return "<|im_start|>system\n$system<|im_end|>\n$history\n<|im_start|>assistant\n"
 }
 
 private fun formatRemainingTime(seconds: Long): String = when {
@@ -361,6 +402,7 @@ private fun ChatScreen(
     onDeepThinkingChange: (Boolean) -> Unit,
     showGlobeTip: Boolean,
     modelReady: Boolean,
+    isGenerating: Boolean,
     modelDownloading: Boolean,
     modelDownloaded: Long,
     modelTotal: Long,
@@ -453,6 +495,15 @@ private fun ChatScreen(
                 }
             }
 
+            if (isGenerating) {
+                Text(
+                    "VectorAI загружает модель или формирует ответ…",
+                    color = Color(0xFFAAAAAA),
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -509,7 +560,7 @@ private fun ChatScreen(
                 )
                 IconButton(
                     onClick = onSend,
-                    enabled = draft.isNotBlank(),
+                    enabled = draft.isNotBlank() && modelReady && !isGenerating,
                     modifier = Modifier.size(44.dp).background(accent, CircleShape)
                 ) {
                     Icon(Icons.Default.Send, contentDescription = "Отправить", tint = Color.White)
