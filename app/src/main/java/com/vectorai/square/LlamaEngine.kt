@@ -4,13 +4,22 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+fun interface NativeProgressCallback {
+    fun onProgress(stage: String)
+}
+
 object LlamaEngine {
     init {
         System.loadLibrary("vectorai")
     }
 
     private external fun nativeLoadModel(path: String)
-    private external fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float): String
+    private external fun nativeGenerate(
+        prompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        callback: NativeProgressCallback
+    ): String
     private external fun nativeUnloadModel()
 
     @Volatile
@@ -27,12 +36,20 @@ object LlamaEngine {
         }
     }
 
-    suspend fun generate(prompt: String, deepThinking: Boolean): String =
-        withContext(Dispatchers.Default) {
-            check(loaded) { "Локальная модель ещё не загружена." }
-            nativeGenerate(prompt, if (deepThinking) 512 else 256, if (deepThinking) 0.65f else 0.75f)
-                .trim()
-        }
+    suspend fun generate(
+        prompt: String,
+        deepThinking: Boolean,
+        onStage: (String) -> Unit
+    ): String = withContext(Dispatchers.Default) {
+        check(loaded) { "Локальная модель ещё не загружена." }
+        val callback = NativeProgressCallback { stage -> onStage(stage) }
+        nativeGenerate(
+            prompt,
+            if (deepThinking) 512 else 256,
+            if (deepThinking) 0.65f else 0.75f,
+            callback
+        ).trim()
+    }
 
     suspend fun unload() = withContext(Dispatchers.IO) {
         if (loaded) {
