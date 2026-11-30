@@ -24,20 +24,54 @@ void throw_java(JNIEnv * env, const char * message) {
 }
 
 std::vector<llama_token> tokenize(const std::string & text, bool add_special) {
-    int32_t count = llama_tokenize(g_vocab, text.c_str(), static_cast<int32_t>(text.size()),
-                                   nullptr, 0, add_special, true);
-    if (count >= 0) {
-        return {};
-    }
-    std::vector<llama_token> tokens(static_cast<size_t>(-count));
-    const int32_t actual = llama_tokenize(g_vocab, text.c_str(), static_cast<int32_t>(text.size()),
-                                          tokens.data(), static_cast<int32_t>(tokens.size()),
-                                          add_special, true);
+    if (text.empty()) return {};
+    // Allocate enough room up front. This avoids relying on the negative-size
+    // probe convention, which has varied across llama.cpp API generations.
+    const size_t capacity = text.size() + 16;
+    std::vector<llama_token> tokens(capacity);
+    const int32_t actual = llama_tokenize(
+        g_vocab, text.c_str(), static_cast<int32_t>(text.size()),
+        tokens.data(), static_cast<int32_t>(tokens.size()), add_special, true
+    );
     if (actual < 0) {
-        return {};
+        tokens.resize(static_cast<size_t>(-actual));
+        const int32_t retried = llama_tokenize(
+            g_vocab, text.c_str(), static_cast<int32_t>(text.size()),
+            tokens.data(), static_cast<int32_t>(tokens.size()), add_special, true
+        );
+        if (retried < 0) return {};
+        tokens.resize(static_cast<size_t>(retried));
+    } else {
+        tokens.resize(static_cast<size_t>(actual));
     }
-    tokens.resize(static_cast<size_t>(actual));
     return tokens;
+}
+
+// Decode tokens at their actual positions. llama_batch_get_one() resets
+// positions when called for each generated token, which breaks KV-cache
+// continuation; this helper keeps positions increasing across the sequence.
+int decode_at_positions(
+        llama_context * ctx,
+        const llama_token * tokens,
+        int32_t count,
+        llama_pos first_position) {
+    if (count <= 0) return 0;
+    llama_batch batch = llama_batch_init(count, 0, 1);
+    if (batch.token == nullptr || batch.pos == nullptr || batch.n_seq_id == nullptr ||
+        batch.seq_id == nullptr || batch.logits == nullptr) {
+        llama_batch_free(batch);
+        return -1;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        batch.token[i] = tokens[i];
+        batch.pos[i] = first_position + i;
+        batch.n_seq_id[i] = 1;
+        batch.seq_id[i][0] = 0;
+        batch.logits[i] = (i == count - 1) ? 1 : 0;
+    }
+    const int result = llama_decode(ctx, batch);
+    llama_batch_free(batch);
+    return result;
 }
 
 std::string token_piece(llama_token token) {
@@ -138,9 +172,8 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
                                 prompt_tokens.end() - static_cast<long>(max_context_prompt));
         }
 
-        llama_batch batch = llama_batch_get_one(prompt_tokens.data(),
-                                                 static_cast<int32_t>(prompt_tokens.size()));
-        if (llama_decode(ctx, batch) != 0) {
+        if (decode_at_positions(ctx, prompt_tokens.data(),
+                                static_cast<int32_t>(prompt_tokens.size()), 0) != 0) {
             llama_free(ctx);
             throw_java(env, "Ошибка обработки запроса моделью.");
             return nullptr;
@@ -162,9 +195,9 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
             result += token_piece(token);
             llama_sampler_accept(sampler, token);
 
-            llama_token next_token = token;
-            llama_batch next_batch = llama_batch_get_one(&next_token, 1);
-            if (llama_decode(ctx, next_batch) != 0) {
+            if (decode_at_positions(ctx, &token, 1,
+                                    static_cast<llama_pos>(prompt_tokens.size() + i)) != 0) {
+                LOGE("llama_decode failed while processing generated token %d", i);
                 break;
             }
         }
@@ -181,7 +214,8 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
     llama_free(ctx);
 
     if (result.empty()) {
-        throw_java(env, "Модель не смогла сформировать ответ. Попробуйте изменить запрос.");
+        LOGE("Generation ended without printable output. Check GGUF model type and prompt template.");
+        throw_java(env, "Модель завершила генерацию без текста. Проверьте, что загружена instruct-модель Qwen3, и повторите запрос.");
         return nullptr;
     }
     return env->NewStringUTF(result.c_str());
