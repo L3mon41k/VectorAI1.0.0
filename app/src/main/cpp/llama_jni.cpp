@@ -173,10 +173,19 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
                                 prompt_tokens.end() - static_cast<long>(max_context_prompt));
         }
 
-        if (decode_at_positions(ctx, prompt_tokens.data(),
-                                static_cast<int32_t>(prompt_tokens.size()), 0) != 0) {
+        const int prompt_decode_result = decode_at_positions(
+            ctx, prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), 0
+        );
+        if (prompt_decode_result != 0) {
+            LOGE("Prompt decode failed: code=%d, tokens=%zu, n_ctx=2048",
+                 prompt_decode_result, prompt_tokens.size());
             llama_free(ctx);
-            throw_java(env, "Ошибка обработки запроса моделью.");
+            const std::string message =
+                "Не удалось обработать запрос (llama_decode=" +
+                std::to_string(prompt_decode_result) +
+                ", токенов=" + std::to_string(prompt_tokens.size()) +
+                "). Пришлите этот код ошибки.";
+            throw_java(env, message.c_str());
             return nullptr;
         }
 
