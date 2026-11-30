@@ -329,12 +329,13 @@ private fun buildChatPrompt(messages: List<ChatMessage>, userName: String, deepT
             .replace("<|im_start|>", "‹|im_start|›")
             .replace("<|im_end|>", "‹|im_end|›")
         if (message.fromUser) {
-            "<|im_start|>user\n$safeText /no_think<|im_end|>"
+            "<|im_start|>user\n$safeText<|im_end|>"
         } else {
             "<|im_start|>assistant\n$safeText<|im_end|>"
         }
     }
-    return "<|im_start|>system\n$system<|im_end|>\n$history\n<|im_start|>assistant\n"
+    // Qwen3 expects /no_think after the assistant header, not inside the user message.
+    return "<|im_start|>system\n$system<|im_end|>\n$history\n<|im_start|>assistant\n/no_think"
 }
 
 private fun formatRemainingTime(seconds: Long): String = when {
@@ -492,16 +493,17 @@ private fun ChatScreen(
                             }
                         }
                     }
+                    if (isGenerating) {
+                        item(key = "vectorai_thinking_indicator") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 2.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.Start
+                            ) {
+                                AnimatedResponseIndicator(accent = accent)
+                            }
+                        }
+                    }
                 }
-            }
-
-            if (isGenerating) {
-                Text(
-                    "VectorAI загружает модель или формирует ответ…",
-                    color = Color(0xFFAAAAAA),
-                    fontSize = 12.sp,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)
-                )
             }
 
             Row(
@@ -567,6 +569,44 @@ private fun ChatScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AnimatedResponseIndicator(accent: Color) {
+    val transition = rememberInfiniteTransition(label = "response_indicator")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2f).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "response_phase"
+    )
+
+    Canvas(modifier = Modifier.size(width = 66.dp, height = 28.dp)) {
+        val centerY = size.height / 2f
+        val centerX = size.width / 2f
+        for (index in 0 until 3) {
+            val angle = phase + index * (Math.PI.toFloat() * 2f / 3f)
+            val pulse = (kotlin.math.sin(angle) + 1f) / 2f
+            val radius = 3.2f + pulse * 1.8f
+            val x = centerX + kotlin.math.cos(angle) * (13f + pulse * 2f)
+            val y = centerY + kotlin.math.sin(angle) * 4f
+            drawCircle(
+                color = if (index == 0) accent.copy(alpha = 0.55f + pulse * 0.45f)
+                else Color.White.copy(alpha = 0.35f + pulse * 0.55f),
+                radius = radius,
+                center = androidx.compose.ui.geometry.Offset(x, y)
+            )
+        }
+        drawCircle(
+            color = accent.copy(alpha = 0.18f),
+            radius = 10f + kotlin.math.sin(phase) * 1.5f,
+            center = androidx.compose.ui.geometry.Offset(centerX, centerY),
+            style = Stroke(width = 1.1f)
+        )
     }
 }
 
