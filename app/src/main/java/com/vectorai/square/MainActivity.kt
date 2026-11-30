@@ -93,6 +93,7 @@ private fun VectorAIApp() {
     var modelReady by remember { mutableStateOf(false) }
     var modelLoaded by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
+    var generationStatus by remember { mutableStateOf("") }
     var modelDownloading by remember { mutableStateOf(false) }
     var modelDownloaded by remember { mutableLongStateOf(0L) }
     var modelTotal by remember { mutableLongStateOf(0L) }
@@ -243,13 +244,17 @@ private fun VectorAIApp() {
                                     draft = ""
                                     val prompt = buildChatPrompt(messages.toList(), userName, deepThinking)
                                     isGenerating = true
+                                    generationStatus = if (modelLoaded) "Обработка запроса…" else "Загрузка модели…"
                                     scope.launch {
                                         try {
                                             if (!modelLoaded) {
                                                 LlamaEngine.load(context)
                                                 modelLoaded = true
                                             }
-                                            val answer = LlamaEngine.generate(prompt, deepThinking)
+                                            generationStatus = "Обработка запроса…"
+                                            val answer = LlamaEngine.generate(prompt, deepThinking) { stage ->
+                                                scope.launch { generationStatus = stage }
+                                            }
                                             messages.add(ChatMessage(answer, false))
                                         } catch (error: Exception) {
                                             messages.add(
@@ -261,6 +266,7 @@ private fun VectorAIApp() {
                                             )
                                         } finally {
                                             isGenerating = false
+                                            generationStatus = ""
                                         }
                                     }
                                 }
@@ -276,6 +282,7 @@ private fun VectorAIApp() {
                             showGlobeTip = !globeTipShown,
                             modelReady = modelReady,
                             isGenerating = isGenerating,
+                            generationStatus = generationStatus,
                             modelDownloading = modelDownloading,
                             modelDownloaded = modelDownloaded,
                             modelTotal = modelTotal,
@@ -404,6 +411,7 @@ private fun ChatScreen(
     showGlobeTip: Boolean,
     modelReady: Boolean,
     isGenerating: Boolean,
+    generationStatus: String,
     modelDownloading: Boolean,
     modelDownloaded: Long,
     modelTotal: Long,
@@ -411,6 +419,13 @@ private fun ChatScreen(
     modelDownloadError: String,
     onModelDownloadClick: () -> Unit
 ) {
+    val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(messages.size, isGenerating, generationStatus) {
+        if (messages.isNotEmpty()) {
+            val target = messages.size - 1 + if (isGenerating) 1 else 0
+            chatListState.animateScrollToItem(target.coerceAtLeast(0))
+        }
+    }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             if (messages.isEmpty()) {
@@ -470,6 +485,7 @@ private fun ChatScreen(
                 }
             } else {
                 LazyColumn(
+                    state = chatListState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -499,7 +515,14 @@ private fun ChatScreen(
                                 modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 2.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.Start
                             ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AnimatedResponseIndicator(accent = accent)
+                                Text(
+                                    generationStatus.ifBlank { "Подождите…" },
+                                    color = Color(0xFFAAAAAA),
+                                    fontSize = 12.sp
+                                )
+                            }
                             }
                         }
                     }
