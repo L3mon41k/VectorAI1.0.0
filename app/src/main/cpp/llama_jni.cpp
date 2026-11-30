@@ -166,7 +166,8 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
             return nullptr;
         }
 
-        const size_t max_context_prompt = 1900;
+        const int generation_limit = std::max(1, std::min(static_cast<int>(max_tokens), 512));
+        const size_t max_context_prompt = static_cast<size_t>(2048 - generation_limit - 8);
         if (prompt_tokens.size() > max_context_prompt) {
             prompt_tokens.erase(prompt_tokens.begin(),
                                 prompt_tokens.end() - static_cast<long>(max_context_prompt));
@@ -185,8 +186,7 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(std::max(0.1f, temperature)));
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-        const int limit = std::max(1, std::min(static_cast<int>(max_tokens), 512));
-        for (int i = 0; i < limit; ++i) {
+        for (int i = 0; i < generation_limit; ++i) {
             const llama_token token = llama_sampler_sample(sampler, ctx, -1);
             if (llama_vocab_is_eog(g_vocab, token)) {
                 break;
