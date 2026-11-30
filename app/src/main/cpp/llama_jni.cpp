@@ -15,6 +15,21 @@ std::mutex g_mutex;
 llama_model * g_model = nullptr;
 const llama_vocab * g_vocab = nullptr;
 bool g_backend_initialized = false;
+std::string g_last_llama_error;
+
+void llama_android_log(ggml_log_level level, const char * text, void *) {
+    if (text == nullptr) return;
+    const int priority = level >= GGML_LOG_LEVEL_ERROR ? ANDROID_LOG_ERROR :
+                         level == GGML_LOG_LEVEL_WARN ? ANDROID_LOG_WARN :
+                         ANDROID_LOG_INFO;
+    __android_log_write(priority, "llama.cpp", text);
+    if (level >= GGML_LOG_LEVEL_WARN) {
+        g_last_llama_error.append(text);
+        if (g_last_llama_error.size() > 1800) {
+            g_last_llama_error.erase(0, g_last_llama_error.size() - 1800);
+        }
+    }
+}
 
 void throw_java(JNIEnv * env, const char * message) {
     jclass exception_class = env->FindClass("java/lang/IllegalStateException");
@@ -108,6 +123,7 @@ Java_com_vectorai_square_LlamaEngine_nativeLoadModel(JNIEnv * env, jobject, jstr
     }
 
     if (!g_backend_initialized) {
+        llama_log_set(llama_android_log, nullptr);
         llama_backend_init();
         g_backend_initialized = true;
     }
@@ -176,6 +192,9 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
                                 prompt_tokens.end() - static_cast<long>(max_context_prompt));
         }
 
+        g_last_llama_error.clear();
+        LOGE("Starting prompt decode: tokens=%zu, vocab=%d, context=2048, batch=2048, ubatch=512",
+             prompt_tokens.size(), llama_vocab_n_tokens(g_vocab));
         const int prompt_decode_result = decode_at_positions(
             ctx, prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), 0
         );
@@ -183,11 +202,16 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
             LOGE("Prompt decode failed: code=%d, tokens=%zu, n_ctx=2048",
                  prompt_decode_result, prompt_tokens.size());
             llama_free(ctx);
+            std::string diagnostic = g_last_llama_error;
+            if (diagnostic.size() > 900) {
+                diagnostic = diagnostic.substr(diagnostic.size() - 900);
+            }
             const std::string message =
                 "Не удалось обработать запрос (llama_decode=" +
                 std::to_string(prompt_decode_result) +
                 ", токенов=" + std::to_string(prompt_tokens.size()) +
-                "). Пришлите этот код ошибки.";
+                "). Внутренняя диагностика llama.cpp: " +
+                (diagnostic.empty() ? std::string("нет сообщения от движка") : diagnostic);
             throw_java(env, message.c_str());
             return nullptr;
         }
