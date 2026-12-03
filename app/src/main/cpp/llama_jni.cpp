@@ -180,6 +180,7 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
         return nullptr;
     }
 
+    notify_progress(env, progress_callback, "Подготовка контекста модели…");
     llama_context_params context_params = llama_context_default_params();
     context_params.n_ctx = 2048;
     context_params.n_batch = 2048;
@@ -196,6 +197,7 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
     std::string result;
     llama_sampler * sampler = nullptr;
     try {
+        notify_progress(env, progress_callback, "Подготовка запроса…");
         std::vector<llama_token> prompt_tokens = tokenize(prompt, true);
         if (prompt_tokens.empty()) {
             llama_free(ctx);
@@ -210,13 +212,26 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
                                 prompt_tokens.end() - static_cast<long>(max_context_prompt));
         }
 
-        notify_progress(env, progress_callback, "Обработка запроса…");
         g_last_llama_error.clear();
         LOGE("Starting prompt decode: tokens=%zu, vocab=%d, context=2048, batch=2048, ubatch=512",
              prompt_tokens.size(), llama_vocab_n_tokens(g_vocab));
-        const int prompt_decode_result = decode_at_positions(
-            ctx, prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), 0
-        );
+        constexpr int32_t prompt_chunk_size = 64;
+        int prompt_decode_result = 0;
+        for (int32_t offset = 0; offset < static_cast<int32_t>(prompt_tokens.size()); offset += prompt_chunk_size) {
+            const int32_t chunk_count = std::min(
+                prompt_chunk_size,
+                static_cast<int32_t>(prompt_tokens.size()) - offset
+            );
+            const int percent = static_cast<int>(
+                (100LL * (offset + chunk_count)) / prompt_tokens.size()
+            );
+            const std::string stage = "Обработка запроса… " + std::to_string(percent) + "%";
+            notify_progress(env, progress_callback, stage.c_str());
+            prompt_decode_result = decode_at_positions(
+                ctx, prompt_tokens.data() + offset, chunk_count, offset
+            );
+            if (prompt_decode_result != 0) break;
+        }
         if (prompt_decode_result != 0) {
             LOGE("Prompt decode failed: code=%d, tokens=%zu, n_ctx=2048",
                  prompt_decode_result, prompt_tokens.size());
@@ -250,6 +265,11 @@ Java_com_vectorai_square_LlamaEngine_nativeGenerate(
 
             result += token_piece(token);
             llama_sampler_accept(sampler, token);
+            if ((i + 1) % 8 == 0) {
+                const std::string stage = "Генерация ответа… " +
+                    std::to_string(i + 1) + "/" + std::to_string(generation_limit);
+                notify_progress(env, progress_callback, stage.c_str());
+            }
 
             if (decode_at_positions(ctx, &token, 1,
                                     static_cast<llama_pos>(prompt_tokens.size() + i)) != 0) {
