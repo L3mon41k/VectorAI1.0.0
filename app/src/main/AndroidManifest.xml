@@ -4,6 +4,7 @@
     <application
         android:allowBackup="true"
         android:label="VectorAI"
+        android:icon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
